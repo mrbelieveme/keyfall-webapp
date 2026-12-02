@@ -29,7 +29,9 @@ button{background:#232329;border:1px solid #34343c;border-radius:10px;min-height
 button:hover{background:#2c2c33}button:focus-visible,input:focus-visible{outline:2px solid var(--note);outline-offset:2px}
 button.on{background:var(--felt);border-color:var(--felt);color:#fff}
 button.big{min-width:56px;font-size:18px}
-.top{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;border-bottom:1px solid var(--line)}
+.top{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 10px calc(14px + env(safe-area-inset-left));border-bottom:1px solid var(--line)}
+.top button,.top .file{white-space:nowrap;flex:none}
+.sm{display:none}
 .top>div{display:flex;align-items:center;gap:12px}
 .top>div:last-child{justify-content:flex-end}
 .tile{display:inline-flex;align-items:center;background:#232329;border:1px solid #34343c;border-radius:10px;min-height:40px;padding:0 14px;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -44,7 +46,7 @@ button.big{min-width:56px;font-size:18px}
 #roll{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
 #empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--dim);padding:20px;pointer-events:none}
 #empty b{color:var(--ink);font-size:18px;display:block;margin-bottom:6px}
-.transport{border-top:1px solid var(--line);background:var(--panel);padding:8px 14px 10px;display:grid;gap:8px}
+.transport{border-top:1px solid var(--line);background:var(--panel);padding:8px calc(14px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));display:grid;gap:8px}
 #tl{width:100%;height:54px;display:block;touch-action:none;border-radius:8px;background:#101013;cursor:pointer}
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 label.ctl{display:flex;align-items:center;gap:6px;color:var(--dim);font-size:13px;white-space:nowrap}
@@ -53,14 +55,38 @@ input[type=range]{width:120px;accent-color:var(--felt);height:32px}
 .seg button{border:0;border-radius:0;min-height:38px;padding:0 10px;background:#1d1d22}
 .seg button.on{background:var(--felt)}
 .credit{color:#5f5c57;font-size:10px;margin-left:auto}
-@media(max-width:600px){input[type=range]{width:90px}}
+/* Tablet hochkant / schmale Fenster: kurze Beschriftungen */
+@media(max-width:900px){.top .lg{display:none}.top .sm{display:inline}}
+/* Smartphone hochkant: Kopf in zwei Zeilen (Knöpfe + Zeit, darunter Dateiname/Fortschritt) */
+@media(max-width:600px){
+  .top{grid-template-columns:auto auto 1fr auto;grid-template-areas:"file rec tile midi" "st st st st";row-gap:6px;padding-bottom:8px}
+  .top>div{display:contents}
+  .top .file{grid-area:file}#recBtn{grid-area:rec}#midiBtn{grid-area:midi}.top .tile{grid-area:tile;justify-self:center;padding:0 10px}
+  #status{grid-area:st;text-align:center;min-height:18px;font-size:13px}#status:empty{display:none}
+  #recBtn .lbl{display:none}
+  #tCur{font-size:17px}.tile .sep{margin:0 8px}
+  .row{gap:6px}input[type=range]{width:auto;flex:1;min-width:70px}label.ctl{flex:1 1 150px}
+  .credit{flex-basis:100%;text-align:center;margin:0}
+}
+/* Smartphone quer (wenig Höhe): alles kompakt, Bedienleiste wischbar in einer Zeile */
+@media(max-height:500px) and (orientation:landscape){
+  .top{padding-top:calc(5px + env(safe-area-inset-top));padding-bottom:5px}
+  .top button,.top .file,.top .tile{min-height:34px}
+  #tCur{font-size:16px}
+  .transport{padding-top:5px;padding-bottom:calc(5px + env(safe-area-inset-bottom));gap:5px}
+  #tl{height:32px}
+  .row{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}.row::-webkit-scrollbar{display:none}
+  .row>*{flex:none}.row button,.seg button{min-height:34px}input[type=range]{width:100px}
+  .credit{white-space:nowrap;margin-left:8px}
+  #empty b{font-size:16px}
+}
 </style>
 </head>
 <body>
 <div class="top">
-  <div><label class="file">Audio oder Video wählen<input id="file" type="file" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.flac,.ogg,.mp4,.mov,.m4v"></label><button id="recBtn" aria-pressed="false">● Aufnehmen</button><span id="status"></span></div>
+  <div><label class="file"><span class="lg">Audio oder Video wählen</span><span class="sm">Datei</span><input id="file" type="file" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.flac,.ogg,.mp4,.mov,.m4v"></label><button id="recBtn" aria-pressed="false" aria-label="Aufnehmen"><span>●</span><span class="lbl"> Aufnehmen</span></button><span id="status"></span></div>
   <span class="tile" aria-label="Wiedergabezeit"><span id="tCur">0:00.0</span><span class="sep"></span><span id="tTot">0:00.0</span></span>
-  <div><button id="midiBtn" hidden>MIDI speichern</button></div>
+  <div><button id="midiBtn" hidden>MIDI<span class="lg"> speichern</span></button></div>
 </div>
 <div id="rollWrap"><canvas id="roll"></canvas><div id="empty"><div><b>Audio- oder Videodatei wählen, hierher ziehen oder aufnehmen</b>MP3, M4A, WAV, MP4, MOV (auch iPad-Bildschirmaufnahmen) … Die Datei bleibt auf deinem Gerät.</div></div></div>
 <div class="transport">
@@ -189,7 +215,7 @@ function fitRange() {
 
 /* ---------- Notenfall + Klaviatur ---------- */
 const ctx = roll.getContext('2d');
-const kbHeight = (H) => Math.min(150, Math.max(70, H * 0.26));
+const kbHeight = (H) => Math.round(Math.min(150, Math.max(H < 300 ? 48 : 70, H * 0.24)));   // wenig Höhe (Handy quer): flachere Tasten
 function keyLayout(W) {
   const whites = []; for (let p = S.lo; p <= S.hi; p++) if (!isBlack(p)) whites.push(p);
   const ww = W / whites.length, pos = {};
@@ -387,11 +413,11 @@ $('recBtn').onclick = async () => {
   const b = $('recBtn');
   if (!rec.on) {
     engine.stop(); audio.pause();
-    try { await rec.start(); b.textContent = '■ Stopp'; toggleBtn('recBtn', true); }
+    try { await rec.start(); b.innerHTML = '<span>■</span><span class="lbl"> Stopp</span>'; toggleBtn('recBtn', true); }
     catch (e) { console.error(e); status(e.name === 'NotAllowedError' ? 'Mikrofon nicht erlaubt (Einstellungen › Safari › Mikrofon)' : 'Mikrofon: ' + e.name + ' – ' + (e.message || 'ohne Text')); }
     return;
   }
-  b.textContent = '● Aufnehmen'; toggleBtn('recBtn', false);
+  b.innerHTML = '<span>●</span><span class="lbl"> Aufnehmen</span>'; toggleBtn('recBtn', false);
   try { const blob = await rec.stop(); if (!blob) return;
     const d = new Date(), z = (x) => String(x).padStart(2, '0');
     loadBlob(blob, 'Aufnahme ' + z(d.getHours()) + '-' + z(d.getMinutes()), true);
