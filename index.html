@@ -87,6 +87,7 @@ input[type=range]{width:120px;accent-color:var(--felt);height:32px}
 .sheetBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:var(--bg);padding:calc(8px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 8px calc(14px + env(safe-area-inset-left));border-bottom:1px solid var(--line)}
 .sheetBar .sp{flex:1}
 .sheetBar input[type=number]{width:64px;min-height:38px;background:#1d1d22;border:1px solid #34343c;border-radius:10px;padding:0 8px;text-align:center}
+#beatSeg button.auto{box-shadow:inset 0 -3px 0 var(--felt)}
 #sheetInfo{color:var(--dim);font-size:13px;width:100%;order:9}
 #pages{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:14px calc(10px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left))}
 #pages>div{background:#fff;border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,.18);max-width:1100px;margin:0 auto;padding:8px 0}
@@ -121,6 +122,7 @@ input[type=range]{width:120px;accent-color:var(--felt);height:32px}
   <div class="sheetBar">
     <button id="sheetClose" aria-label="Notenblatt schließen">✕</button>
     <span class="seg" id="meterSeg" aria-label="Taktart"><button data-v="0" class="on">Auto</button><button data-v="4">4/4</button><button data-v="3">3/4</button><button data-v="2">2/4</button></span>
+    <span class="ctl">1. Ton auf</span><span class="seg" id="beatSeg" aria-label="Zählzeit des ersten Tons"><button data-v="0" class="on">Auto</button><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button></span>
     <label class="ctl"><span class="tl">Tempo</span> <input id="bpmIn" type="number" min="30" max="240" step="1" inputmode="numeric" aria-label="Tempo in Schlägen pro Minute"></label>
     <span class="sp"></span>
     <button id="pdfBtn">PDF</button><button id="xmlBtn">MusicXML</button><button id="midiBtn2">MIDI</button>
@@ -186,7 +188,7 @@ async function loadBlob(blob, name, asWav) {
     // direkt in 44,1 kHz dekodieren (das braucht Transkun), ohne echtes Audiogerät
     const ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
     const buf = await blob.arrayBuffer(); let dec = await new Promise((res, rej) => ctx.decodeAudioData(buf, res, rej));
-    if (asWav) dec = trimStart(dec);                                         // Aufnahme: Stille am Anfang weg
+    if (asWav) dec = trimSilence(dec);                                       // Aufnahme: Stille am Anfang und Ende weg
     const pcm = dec.getChannelData(0).slice();                               // Mono = Mittel der Kanäle
     for (let c = 1; c < dec.numberOfChannels; c++) { const x = dec.getChannelData(c); for (let i = 0; i < pcm.length; i++) pcm[i] += x[i]; }
     if (dec.numberOfChannels > 1) for (let i = 0; i < pcm.length; i++) pcm[i] /= dec.numberOfChannels;
@@ -200,21 +202,26 @@ async function loadBlob(blob, name, asWav) {
   } catch (e) { console.error(e); status('Fehler: ' + (e && e.message ? e.message : e) + ' (Format nicht unterstützt?)'); }
 }
 
-// Stille (und das Tippgeräusch des Aufnahmeknopfs) am Anfang abschneiden, 0,2 s Vorlauf bleiben.
-// Beginn = erstes 20-ms-Fenster deutlich über dem Grundrauschen, auf das 200 ms lang Klang folgt
-// (ein Klavierton klingt nach, ein Tippgeräusch nicht).
-function trimStart(dec) {
+// Stille (und Tippgeräusche der Knöpfe) am Anfang und Ende abschneiden.
+// Anfang = erstes 20-ms-Fenster deutlich über dem Grundrauschen, auf das 200 ms Klang folgen (0,2 s Vorlauf bleiben);
+// Ende = letztes Fenster über 1 % der Spitze, dem 200 ms Klang vorausgehen (0,3 s Nachklang bleiben).
+// Ein Klavierton klingt nach, ein Tippgeräusch nicht – so wird es übersprungen.
+function trimSilence(dec) {
   const sr = dec.sampleRate, x = dec.getChannelData(0), W = Math.round(sr * 0.02), n = Math.floor(x.length / W);
-  if (n < 20) return dec;
+  if (n < 30) return dec;
   const rms = new Float32Array(n); for (let i = 0; i < n; i++) { let a = 0; for (let j = i * W; j < (i + 1) * W; j++) a += x[j] * x[j]; rms[i] = Math.sqrt(a / W); }
   const sorted = [...rms].sort((a, b) => a - b), floor = sorted[Math.floor(n * 0.01)], peak = sorted[n - 1];   // Grundrauschen = leiseste 1 %
   const thr = Math.max(1e-4, Math.min(Math.max(floor * 4, peak * 0.03), peak * 0.1));
-  let on = 0;
-  for (let i = 0; i < n - 10; i++) if (rms[i] > thr) { let m = 0; for (let j = i + 1; j <= i + 10; j++) m += rms[j]; if (m / 10 > thr * 0.5) { on = i; break; } }
-  const cut = Math.max(0, on * W - Math.round(sr * 0.2));
-  if (cut < sr * 0.3) return dec;                                             // lohnt nicht
-  const ch = [...Array(dec.numberOfChannels)].map((_, c) => dec.getChannelData(c).subarray(cut));
-  return { numberOfChannels: ch.length, length: dec.length - cut, sampleRate: sr, duration: (dec.length - cut) / sr, getChannelData: (c) => ch[c] };
+  const lo = Math.max(1e-4, Math.min(Math.max(floor * 3, peak * 0.01), thr));
+  const avg = (a, b) => { let m = 0; for (let j = a; j <= b; j++) m += rms[j]; return m / (b - a + 1); };
+  let on = 0, off = n - 1;
+  for (let i = 0; i < n - 10; i++) if (rms[i] > thr && avg(i + 1, i + 10) > thr * 0.5) { on = i; break; }
+  for (let i = n - 1; i > on + 10; i--) if (rms[i] > lo && avg(i - 10, i - 1) > lo * 0.5) { off = i; break; }
+  let a = Math.max(0, on * W - Math.round(sr * 0.2)), e = Math.min(x.length, (off + 1) * W + Math.round(sr * 0.3));
+  if (a < sr * 0.3) a = 0; if (x.length - e < sr * 0.3) e = x.length;           // lohnt nicht
+  if (!a && e === x.length) return dec;
+  const ch = [...Array(dec.numberOfChannels)].map((_, c) => dec.getChannelData(c).subarray(a, e));
+  return { numberOfChannels: ch.length, length: e - a, sampleRate: sr, duration: (e - a) / sr, getChannelData: (c) => ch[c] };
 }
 
 function toWav(dec) {   // 16 bit, bis zu 2 Kanäle, 44,1 kHz
@@ -507,7 +514,7 @@ $('midiBtn').onclick = $('midiBtn2').onclick = () => { if (S.notes.length) saveF
 
 /* ---------- Notenblatt: Noten setzen (OpenSheetMusicDisplay), PDF (jsPDF + svg2pdf), MusicXML ---------- */
 const sheet = (() => {
-  let libs = null, osmd = null, xml = '', A = null, meterSel = 0, src = null;
+  let libs = null, osmd = null, xml = '', A = null, meterSel = 0, beatSel = 0, src = null;
   const load = (f) => new Promise((res, rej) => { const el = document.createElement('script'); el.src = f; el.onload = res; el.onerror = () => rej(new Error(f + ' fehlt')); document.head.appendChild(el); });
   const loadLibs = () => libs || (libs = load('lib/osmd.min.js').then(() => load('lib/jspdf.umd.min.js')).then(() => load('lib/svg2pdf.umd.min.js')).catch((e) => { libs = null; throw e; }));
   const KEYS = { major: { '-7': 'Ces', '-6': 'Ges', '-5': 'Des', '-4': 'As', '-3': 'Es', '-2': 'B', '-1': 'F', 0: 'C', 1: 'G', 2: 'D', 3: 'A', 4: 'E', 5: 'H', 6: 'Fis', 7: 'Cis' },
@@ -515,11 +522,13 @@ const sheet = (() => {
   const opts = (fmt) => ({ backend: 'svg', autoResize: false, drawTitle: true, drawComposer: true, drawCredits: true, drawPartNames: false, autoBeam: true, pageFormat: fmt, pageBackgroundColor: '#FFFFFF', drawingParameters: 'compacttight' });
   function build() {
     const bpm = +$('bpmIn').value || 0;
-    A = Score.analyze(S.notes, { beats: meterSel || 0, bpm: bpm >= 30 ? bpm : 0 });
+    A = Score.analyze(S.notes, { beats: meterSel || 0, bpm: bpm >= 30 ? bpm : 0, firstBeat: beatSel || 0 });
     if (!A) return false;
     xml = Score.toMusicXML(A, baseName());
-    $('bpmIn').placeholder = A.bpm; if (!bpm) $('bpmIn').value = '';
-    $('sheetInfo').textContent = KEYS[A.key.mode][A.key.fifths] + (A.key.mode === 'major' ? '-Dur' : '-Moll') + ' · ' + A.beatsPerBar + '/4 · Tempo ' + (bpm || A.bpm) + ' · ' + A.nBars + ' Takte' + (meterSel && bpm ? '' : ' · automatisch erkannt, bitte prüfen');
+    $('bpmIn').placeholder = A.bpm;
+    // Zählzeiten-Knöpfe passend zur Taktart; im Auto-Modus die erkannte Zählzeit dezent markieren
+    document.querySelectorAll('#beatSeg button').forEach((b) => { const v = +b.dataset.v; b.hidden = v > A.beatsPerBar; b.classList.toggle('auto', !beatSel && v === A.firstBeat); }); if (!bpm) $('bpmIn').value = '';
+    $('sheetInfo').textContent = KEYS[A.key.mode][A.key.fifths] + (A.key.mode === 'major' ? '-Dur' : '-Moll') + ' · ' + A.beatsPerBar + '/4 · Tempo ' + (bpm || A.bpm) + ' · ' + A.nBars + ' Takte · 1. Ton auf Zählzeit ' + A.firstBeat + (A.firstBeat > 1 ? ' (Auftakt)' : '') + (meterSel && bpm && beatSel ? '' : ' · automatisch erkannt, bitte prüfen');
     return true;
   }
   async function render() {
@@ -552,7 +561,8 @@ const sheet = (() => {
   }
   $('notesBtn').onclick = () => { if (!S.notes.length) return; $('sheet').hidden = false; if (src !== S.notes) render(); };
   $('sheetClose').onclick = () => { $('sheet').hidden = true; };
-  $('meterSeg').onclick = (e) => { const v = e.target.dataset.v; if (v == null) return; meterSel = +v; segment('meterSeg', v); render(); };
+  $('meterSeg').onclick = (e) => { const v = e.target.dataset.v; if (v == null) return; meterSel = +v; if (meterSel && beatSel > meterSel) { beatSel = 0; segment('beatSeg', 0); } segment('meterSeg', v); render(); };
+  $('beatSeg').onclick = (e) => { const v = e.target.dataset.v; if (v == null) return; beatSel = +v; segment('beatSeg', v); render(); };
   $('bpmIn').onchange = () => render();
   $('xmlBtn').onclick = () => { if (xml) saveFile(new File([xml], baseName() + '.musicxml', { type: 'application/vnd.recordare.musicxml+xml' })); };
   $('pdfBtn').onclick = pdf;

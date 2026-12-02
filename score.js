@@ -47,7 +47,8 @@
   }
 
   // ---------- 2. Taktart ----------
-  function meter(beats, notes, force) {
+  // fb: Schlag des ersten Tons; firstBeat: vom Nutzer gewählte Zählzeit des ersten Tons (1 … M)
+  function meter(beats, notes, force, fb, firstBeat) {
     const acc = new Float32Array(beats.length), bi = (t) => { let lo = 0, hi = beats.length - 1;
       while (lo < hi) { const m = (lo + hi + 1) >> 1; if (beats[m] <= t + 0.07) lo = m; else hi = m - 1; } return Math.abs(beats[lo] - t) < 0.07 ? lo : -1; };
     // Betonung je Schlag: lautester Anschlag, neuer tiefer Basston, längste dort beginnende Note
@@ -61,10 +62,12 @@
     const cands = force ? [force] : [4, 3, 2];
     let best = { M: 4, phase: 0, v: -Infinity };
     for (const M of cands) for (let ph = 0; ph < M; ph++) {
+      if (firstBeat && ph !== (((fb - (firstBeat - 1)) % M) + M) % M) continue;
       let s = 0, c = 0, all = 0; for (let i = 0; i < acc.length; i++) { all += acc[i]; if ((i - ph) % M === 0) { s += acc[i]; c++; } }
       const v = c ? s / c - all / acc.length : 0;
       const pen = M === 3 ? 0.08 : M === 2 ? 0.12 : 0;   // im Zweifel 4/4
-      if (v - pen > best.v) best = { M, phase: ph, v: v - pen };
+      const start1 = ((fb - ph) % M + M) % M === 0 ? 0.15 : 0;   // im Zweifel beginnt die Musik auf der 1 (kein Auftakt)
+      if (v - pen + start1 > best.v) best = { M, phase: ph, v: v - pen + start1 };
     }
     return best;
   }
@@ -135,9 +138,10 @@
     const per = (beats[beats.length - 1] - beats[0]) / Math.max(1, beats.length - 1);
     while (beats[0] > notes[0].start - 0.08) beats.unshift(beats[0] - per);           // vorne/hinten auffüllen
     while (beats[beats.length - 1] < notes[notes.length - 1].end + per) beats.push(beats[beats.length - 1] + per);
-    const m = meter(beats, notes, opt.beats);
-    // Taktanfang: erster betonter Schlag vor der ersten Note; Auftakt wird mit Pausen aufgefüllt
+    // Taktanfang: Schlag des ersten Tons bestimmen, dann zurück bis zur 1; ein Auftakt wird mit Pausen aufgefüllt
     let first = 0; while (first + 1 < beats.length && beats[first + 1] <= notes[0].start + 0.1) first++;   // letzter Schlag vor (oder auf) der ersten Note
+    const m = meter(beats, notes, opt.beats, first, opt.firstBeat);
+    const firstBeat = ((first - m.phase) % m.M + m.M) % m.M + 1;
     while (((first - m.phase) % m.M + m.M) % m.M !== 0) first--;
     if (first < 0) { const k = -first; for (let i = 0; i < k; i++) beats.unshift(beats[0] - per); first = 0; }
     beats = beats.slice(first);
@@ -162,7 +166,7 @@
         c.ps.sort((a, b) => a - b); }
       return ch;
     });
-    return { beatsPerBar: m.M, bpm, key: k, spell, staves, bar, nBars, Q, beats };
+    return { beatsPerBar: m.M, firstBeat, bpm, key: k, spell, staves, bar, nBars, Q, beats };
   }
 
   // ---------- 6. MusicXML ----------
@@ -185,7 +189,8 @@
   }
   const esc = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
   function toMusicXML(A, title) {
-    const { staves, bar, nBars, spell, key: k, beatsPerBar, bpm } = A;
+    const { staves, bar, nBars, spell, key: k, beatsPerBar, bpm, firstBeat, Q } = A;
+    const pick = (firstBeat - 1) * Q;              // Auftakt: erster Takt ist unvollständig (beginnt beim ersten Ton)
     const noteXML = (dur, staff, voice, p, chord, tieStart, tieStop) => {
       const [, type, dot] = DUR.find(([v]) => v === dur);
       let x = '<note>' + (chord ? '<chord/>' : '');
@@ -198,7 +203,7 @@
     };
     // je Takt und Hand: Ereignisse (Akkord oder Pause) mit Start und Länge im Takt
     const measureEvents = (ch, b) => {
-      const s0 = b * bar, s1 = s0 + bar, ev = []; let cur = s0;
+      const s0 = b * bar + (b === 0 ? pick : 0), s1 = (b + 1) * bar, ev = []; let cur = s0;
       for (const c of ch) {
         if (c.qe <= s0 || c.q >= s1) continue;
         const a = Math.max(c.q, s0), e = Math.min(c.qe, s1);
@@ -214,18 +219,19 @@
     x += '<identification><creator type="composer">Transkribiert mit Keyfall</creator><encoding><software>Keyfall</software></encoding></identification>';
     x += '<part-list><score-part id="P1"><part-name>Klavier</part-name></score-part></part-list><part id="P1">';
     for (let b = 0; b < nBars; b++) {
-      x += '<measure number="' + (b + 1) + '">';
+      const len = b === 0 ? bar - pick : bar;
+      x += '<measure number="' + (pick ? b : b + 1) + '"' + (b === 0 && pick ? ' implicit="yes"' : '') + '>';
       if (b === 0) {
         x += '<attributes><divisions>4</divisions><key><fifths>' + k.fifths + '</fifths><mode>' + k.mode + '</mode></key><time><beats>' + beatsPerBar + '</beats><beat-type>4</beat-type></time><staves>2</staves>';
         x += '<clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>';
         x += '<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>' + bpm + '</per-minute></metronome></direction-type><staff>1</staff><sound tempo="' + bpm + '"/></direction>';
       }
       for (let h = 0; h < 2; h++) {
-        if (h === 1) x += '<backup><duration>' + bar + '</duration></backup>';
+        if (h === 1) x += '<backup><duration>' + len + '</duration></backup>';
         const staff = h + 1, voice = h ? 5 : 1;
         for (const e of measureEvents(staves[h], b)) {
           if (!e.ps) {
-            if (e.whole) { x += '<note><rest measure="yes"/><duration>' + bar + '</duration><voice>' + voice + '</voice><staff>' + staff + '</staff></note>'; continue; }
+            if (e.whole && len === bar) { x += '<note><rest measure="yes"/><duration>' + bar + '</duration><voice>' + voice + '</voice><staff>' + staff + '</staff></note>'; continue; }
             for (const d of pieces(e.a - b * bar, e.e - e.a, bar)) x += noteXML(d, staff, voice, null);
             continue;
           }
