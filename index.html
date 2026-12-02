@@ -83,7 +83,7 @@ input[type=range]{width:120px;accent-color:var(--felt);height:32px}
 {
 const $ = (id) => document.getElementById(id);
 const audio = $('audio'), roll = $('roll'), tl = $('tl');
-const S = { name: '', decoded: null, peaks: null, dur: 0, result: null, running: null, notes: [], pedal: [],
+const S = { name: '', pcm: null, peaks: null, dur: 0, result: null, running: null, notes: [], pedal: [],
   loop: false, A: 0, B: 0, markA: null, look: 4, full: false, names: false, lo: 21, hi: 108, hear: 'audio' };
 const NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const isBlack = (p) => [1,3,6,8,10].includes(p % 12);
@@ -93,39 +93,50 @@ const progress = (x) => status(S.name + ' · ' + Math.floor(x * 100) + ' %');
 const toggleBtn = (id, on) => { $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', on); };
 const segment = (id, v) => document.querySelectorAll('#' + id + ' button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(v)));
 
-/* ---------- Erkennungs-Engine: Web Worker, notfalls im Hauptfenster ---------- */
+/* ---------- Erkennungs-Engine: je Datei ein frischer Web Worker (gibt danach allen Speicher frei),
+   notfalls im Hauptfenster ---------- */
 const engine = (() => {
-  let w = null, n = 0; const jobs = new Map();
-  const dispatch = (m) => { const j = jobs.get(m.id); if (!j) return;
-    if (m.type === 'done' || m.type === 'error') { jobs.delete(m.id); m.type === 'done' ? j.res(m.result) : j.rej(new Error(m.message)); } else j.on(m); };
-  const inPage = () => ['ort.wasm.min.js', 'tk.js', 'engine.js'].reduce((p, src) => p.then(() => new Promise((res, rej) => {
-    const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error(src + ' fehlt')); document.head.append(s); })), Promise.resolve());
-  const ready = new Promise((res) => {
-    let done = false; const fallback = () => { if (done) return; done = true; if (w) w.terminate(); w = null; inPage().then(res); };
-    try {
-      w = new Worker('engine.js'); const to = setTimeout(fallback, 10000);
-      w.onmessage = (e) => { if (e.data.type !== 'ready' || done) return; done = true; clearTimeout(to); w.onmessage = (e) => dispatch(e.data); res(); };
-      w.onerror = fallback;
-    } catch (e) { fallback(); }
+  let n = 0, cur = null, useWorker = true, page = null;
+  const loadPage = () => page || (page = ['ort.wasm.min.js', 'tk.js', 'engine.js'].reduce((p, src) => p.then(() => new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error(src + ' fehlt')); document.head.append(s); })), Promise.resolve()));
+  const spawn = () => new Promise((res, rej) => {
+    const w = new Worker('engine.js'), to = setTimeout(() => { w.terminate(); rej(new Error('Worker startet nicht')); }, 10000);
+    w.onmessage = (e) => { if (e.data.type === 'ready') { clearTimeout(to); res(w); } };
+    w.onerror = () => { clearTimeout(to); w.terminate(); rej(new Error('Worker-Fehler')); };
   });
-  const send = (m) => w ? w.postMessage(m) : Engine.handle(m, dispatch);
-  return {
-    run(audio, on) { const id = ++n; return { id, done: ready.then(() => new Promise((res, rej) => { jobs.set(id, { res, rej, on }); send({ id, audio }); })) }; },
-    cancel(id) { const j = jobs.get(id); if (!j) return; jobs.delete(id); j.rej(new Error('abgebrochen')); send({ cancel: id }); },
-  };
+  const stop = () => { const j = cur; if (!j) return; cur = null;
+    if (j.w) j.w.terminate(); else window.Engine?.handle({ cancel: j.id }); j.rej(new Error('abgebrochen')); };
+  function run(audio, on) {
+    stop();
+    const job = cur = { id: ++n, w: null }; job.done = new Promise((res, rej) => { job.res = res; job.rej = rej; });
+    const settle = (m) => { if (cur !== job) return; cur = null; job.w?.terminate();
+      m.type === 'done' ? job.res(m.result) : job.rej(new Error(m.message)); };
+    const handle = (m) => { if (cur === job && m.id === job.id) (m.type === 'done' || m.type === 'error') ? settle(m) : on(m); };
+    (async () => {
+      if (useWorker) try {
+        const w = await spawn(); if (cur !== job) return w.terminate();
+        job.w = w; w.onmessage = (e) => handle(e.data); w.onerror = () => settle({ type: 'error', message: 'Erkennung abgebrochen (zu wenig Speicher?)' });
+        return w.postMessage({ id: job.id, audio });
+      } catch (e) { useWorker = false; }
+      await loadPage(); if (cur === job) Engine.handle({ id: job.id, audio }, handle);
+    })().catch((e) => settle({ type: 'error', message: e.message }));
+    return job;
+  }
+  return { run, stop };
 })();
 
 /* ---------- Datei laden + erkennen ---------- */
-const resample = async (buf, sr) => { const off = new OfflineAudioContext(1, Math.ceil(buf.duration * sr), sr);
-  const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start(); return (await off.startRendering()).getChannelData(0); };
 async function loadBlob(blob, name) {
   try {
+    engine.stop(); S.pcm = null; S.notes = []; S.pedal = [];               // vorherige Erkennung beenden, Speicher freigeben
     S.name = name; progress(0);
-    const ac = new (window.AudioContext || window.webkitAudioContext)();
-    const buf = await blob.arrayBuffer(), decoded = await new Promise((res, rej) => ac.decodeAudioData(buf, res, rej));
-    ac.close && ac.close();
-    if (S.running) engine.cancel(S.running);
-    Object.assign(S, { name, decoded, result: null, markA: null, notes: [], pedal: [], dur: decoded.duration, A: 0, B: decoded.duration, loop: false, peaks: peaks(decoded.getChannelData(0), 1600) });
+    // direkt in 44,1 kHz dekodieren (das braucht Transkun), ohne echtes Audiogerät
+    const ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
+    const buf = await blob.arrayBuffer(), dec = await new Promise((res, rej) => ctx.decodeAudioData(buf, res, rej));
+    const pcm = dec.getChannelData(0).slice();                               // Mono = Mittel der Kanäle
+    for (let c = 1; c < dec.numberOfChannels; c++) { const x = dec.getChannelData(c); for (let i = 0; i < pcm.length; i++) pcm[i] += x[i]; }
+    if (dec.numberOfChannels > 1) for (let i = 0; i < pcm.length; i++) pcm[i] /= dec.numberOfChannels;
+    Object.assign(S, { name, pcm, result: null, markA: null, dur: dec.duration, A: 0, B: dec.duration, loop: false, peaks: peaks(pcm, 1600) });
     if (audio.src) URL.revokeObjectURL(audio.src);
     audio.src = URL.createObjectURL(blob); audio.currentTime = 0;
     tlBase = null; syncLoopBtn(); $('empty').style.display = 'none';
@@ -135,10 +146,9 @@ async function loadBlob(blob, name) {
 
 let wakeLock = null;
 async function transcribe() {
-  const pcm = await resample(S.decoded, 44100);
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch (e) { /* optional */ }
   let loadW = 0;
-  const job = engine.run(pcm, (m) => {
+  const job = engine.run(S.pcm, (m) => {
     // ein Prozentwert fürs Ganze: erstmaliger Modell-Download zählt 15 %, die Erkennung den Rest
     if (m.type === 'load') { loadW = 0.15; progress(m.x * loadW); return; }
     progress(loadW + m.x * (1 - loadW));
