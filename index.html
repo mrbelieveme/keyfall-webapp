@@ -350,16 +350,23 @@ document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataT
 /* ---------- Aufnahme übers Mikrofon: unbearbeitetes Signal als WAV, danach wie eine Datei erkennen ---------- */
 const rec = (() => { let r = null;
   async function start() {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
-    const ctx = new (window.AudioContext || window.webkitAudioContext)(); await ctx.resume();
-    const src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain();
-    mute.gain.value = 0; const chunks = [];
-    proc.onaudioprocess = (e) => chunks.push(e.inputBuffer.getChannelData(0).slice());
-    src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
-    r = { stream, ctx, chunks, t0: Date.now(), timer: setInterval(() => status('● Aufnahme ' + fmt((Date.now() - r.t0) / 1000).replace(/\.\d$/, '')), 250) };
+    // AudioContext noch innerhalb des Tipps anlegen (Safari erlaubt das Starten nur dort)
+    const ctx = new (window.AudioContext || window.webkitAudioContext)(); const resumed = ctx.resume();
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('Dieser Browser gibt das Mikrofon hier nicht frei'), { name: 'NoMediaDevices' });
+      let stream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+      catch (e) { if (e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }   // Rückfall: einfachste Anfrage
+      await resumed.catch(() => {});
+      const src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain();
+      mute.gain.value = 0; const chunks = [];
+      proc.onaudioprocess = (e) => chunks.push(e.inputBuffer.getChannelData(0).slice());
+      src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+      r = { stream, ctx, proc, chunks, t0: Date.now(), timer: setInterval(() => status('● Aufnahme ' + fmt((Date.now() - r.t0) / 1000).replace(/\.\d$/, '')), 250) };
+    } catch (e) { ctx.close().catch(() => {}); throw e; }
   }
   async function stop() {
-    const { stream, ctx, chunks, timer } = r; r = null; clearInterval(timer);
+    const { stream, ctx, proc, chunks, timer } = r; r = null; clearInterval(timer); proc.onaudioprocess = null;
     stream.getTracks().forEach((t) => t.stop()); const sr = ctx.sampleRate; await ctx.close();
     const n = chunks.reduce((a, c) => a + c.length, 0), pcm = new Float32Array(n);
     for (let i = 0, o = 0; i < chunks.length; o += chunks[i].length, i++) pcm.set(chunks[i], o);
@@ -371,8 +378,9 @@ const rec = (() => { let r = null;
 $('recBtn').onclick = async () => {
   const b = $('recBtn');
   if (!rec.on) {
-    try { engine.stop(); audio.pause(); await rec.start(); b.textContent = '■ Stopp'; toggleBtn('recBtn', true); }
-    catch (e) { status(e.name === 'NotAllowedError' ? 'Mikrofon nicht erlaubt' : 'Mikrofon nicht verfügbar: ' + e.message); }
+    const go = rec.start(); engine.stop(); audio.pause();
+    try { await go; b.textContent = '■ Stopp'; toggleBtn('recBtn', true); }
+    catch (e) { console.error(e); status(e.name === 'NotAllowedError' ? 'Mikrofon nicht erlaubt (Einstellungen › Safari › Mikrofon)' : 'Mikrofon: ' + e.name + ' – ' + (e.message || 'ohne Text')); }
     return;
   }
   b.textContent = '● Aufnehmen'; toggleBtn('recBtn', false);
