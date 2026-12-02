@@ -127,7 +127,7 @@ const engine = (() => {
 })();
 
 /* ---------- Datei laden + erkennen ---------- */
-async function loadBlob(blob, name) {
+async function loadBlob(blob, name, asWav) {
   try {
     engine.stop(); S.pcm = null; S.notes = []; S.pedal = [];               // vorherige Erkennung beenden, Speicher freigeben
     S.name = name; progress(0);
@@ -138,7 +138,7 @@ async function loadBlob(blob, name) {
     for (let c = 1; c < dec.numberOfChannels; c++) { const x = dec.getChannelData(c); for (let i = 0; i < pcm.length; i++) pcm[i] += x[i]; }
     if (dec.numberOfChannels > 1) for (let i = 0; i < pcm.length; i++) pcm[i] /= dec.numberOfChannels;
     // Videos (z. B. Bildschirmaufnahmen): nur die Tonspur als WAV abspielen, Springen bleibt so leichtgewichtig
-    const src = /^video\//.test(blob.type) || /\.(mp4|mov|m4v)$/i.test(name) ? toWav(dec) : blob;
+    const src = asWav || /^video\//.test(blob.type) || /\.(mp4|mov|m4v)$/i.test(name) ? toWav(dec) : blob;
     Object.assign(S, { name, pcm, result: null, markA: null, dur: dec.duration, A: 0, B: dec.duration, loop: false, peaks: peaks(pcm, 1600) });
     if (audio.src) URL.revokeObjectURL(audio.src);
     audio.src = URL.createObjectURL(src); audio.currentTime = 0;
@@ -349,44 +349,53 @@ document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadBlob(f, f.name); });
 /* ---------- Aufnahme übers Mikrofon: unbearbeitetes Signal als WAV, danach wie eine Datei erkennen ---------- */
 const rec = (() => { let r = null;
+  // iPad/Safari: Mikrofon nur ohne laufenden Web-Audio-Kontext öffnen (sonst InvalidStateError),
+  // daher MediaRecorder statt Web Audio. Ohne MediaRecorder: Rückfall auf Web Audio (WAV).
+  const pick = () => ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || '';
   async function start() {
-    // AudioContext noch innerhalb des Tipps anlegen (Safari erlaubt das Starten nur dort)
-    const ctx = new (window.AudioContext || window.webkitAudioContext)(); const resumed = ctx.resume();
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('Dieser Browser gibt das Mikrofon hier nicht frei'), { name: 'NoMediaDevices' });
-      let stream;
-      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
-      catch (e) { if (e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }   // Rückfall: einfachste Anfrage
-      await resumed.catch(() => {});
-      const src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain();
-      mute.gain.value = 0; const chunks = [];
-      proc.onaudioprocess = (e) => chunks.push(e.inputBuffer.getChannelData(0).slice());
+    if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('Dieser Browser gibt das Mikrofon hier nicht frei'), { name: 'NoMediaDevices' });
+    player.reset(audio.currentTime); try { await player.ac?.suspend(); } catch (e) {}
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+    catch (e) { if (e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    const t0 = Date.now(), timer = setInterval(() => status('● Aufnahme ' + fmt((Date.now() - t0) / 1000).replace(/\.\d$/, '')), 250);
+    if (window.MediaRecorder) {
+      const type = pick(), mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 256000 } : undefined), chunks = [];
+      mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      const done = new Promise((res) => { mr.onstop = () => res(new Blob(chunks, { type: mr.mimeType || type || 'audio/mp4' })); });
+      mr.start(1000); r = { stream, timer, t0, finish: () => { mr.stop(); return done; } };
+    } else {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)(); await ctx.resume();
+      const src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain(), chunks = [];
+      mute.gain.value = 0; proc.onaudioprocess = (e) => chunks.push(e.inputBuffer.getChannelData(0).slice());
       src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
-      r = { stream, ctx, proc, chunks, t0: Date.now(), timer: setInterval(() => status('● Aufnahme ' + fmt((Date.now() - r.t0) / 1000).replace(/\.\d$/, '')), 250) };
-    } catch (e) { ctx.close().catch(() => {}); throw e; }
+      r = { stream, timer, t0, finish: async () => { proc.onaudioprocess = null; const sr = ctx.sampleRate; await ctx.close();
+        const n = chunks.reduce((a, c) => a + c.length, 0), pcm = new Float32Array(n);
+        for (let i = 0, o = 0; i < chunks.length; o += chunks[i].length, i++) pcm.set(chunks[i], o);
+        return toWav({ numberOfChannels: 1, length: n, sampleRate: sr, getChannelData: () => pcm }); } };
+    }
   }
   async function stop() {
-    const { stream, ctx, proc, chunks, timer } = r; r = null; clearInterval(timer); proc.onaudioprocess = null;
-    stream.getTracks().forEach((t) => t.stop()); const sr = ctx.sampleRate; await ctx.close();
-    const n = chunks.reduce((a, c) => a + c.length, 0), pcm = new Float32Array(n);
-    for (let i = 0, o = 0; i < chunks.length; o += chunks[i].length, i++) pcm.set(chunks[i], o);
-    if (n < sr) { status('Aufnahme zu kurz'); return null; }
-    return toWav({ numberOfChannels: 1, length: n, sampleRate: sr, getChannelData: () => pcm });
+    const { stream, timer, t0, finish } = r; r = null; clearInterval(timer);
+    const blob = await finish(); stream.getTracks().forEach((t) => t.stop());
+    if (Date.now() - t0 < 1000 || !blob.size) { status('Aufnahme zu kurz'); return null; }
+    return blob;
   }
   return { start, stop, get on() { return !!r; } };
 })();
 $('recBtn').onclick = async () => {
   const b = $('recBtn');
   if (!rec.on) {
-    const go = rec.start(); engine.stop(); audio.pause();
-    try { await go; b.textContent = '■ Stopp'; toggleBtn('recBtn', true); }
+    engine.stop(); audio.pause();
+    try { await rec.start(); b.textContent = '■ Stopp'; toggleBtn('recBtn', true); }
     catch (e) { console.error(e); status(e.name === 'NotAllowedError' ? 'Mikrofon nicht erlaubt (Einstellungen › Safari › Mikrofon)' : 'Mikrofon: ' + e.name + ' – ' + (e.message || 'ohne Text')); }
     return;
   }
   b.textContent = '● Aufnehmen'; toggleBtn('recBtn', false);
-  const wav = await rec.stop(); if (!wav) return;
-  const d = new Date(), z = (x) => String(x).padStart(2, '0');
-  loadBlob(wav, 'Aufnahme ' + z(d.getHours()) + '-' + z(d.getMinutes()) + '.wav');
+  try { const blob = await rec.stop(); if (!blob) return;
+    const d = new Date(), z = (x) => String(x).padStart(2, '0');
+    loadBlob(blob, 'Aufnahme ' + z(d.getHours()) + '-' + z(d.getMinutes()), true);
+  } catch (e) { console.error(e); status('Aufnahme: ' + e.name + ' – ' + (e.message || 'ohne Text')); }
 };
 
 /* ---------- MIDI speichern: iPad/iPhone über das Teilen-Menü, sonst als Download ---------- */
