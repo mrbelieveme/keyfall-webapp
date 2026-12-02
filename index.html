@@ -64,6 +64,7 @@ input[type=range]{width:120px;accent-color:var(--felt);height:32px}
   .top .file{grid-area:file}#recBtn{grid-area:rec}#midiBtn{grid-area:midi}.top .tile{grid-area:tile;justify-self:center;padding:0 10px}
   #status{grid-area:st;text-align:center;min-height:18px;font-size:13px}#status:empty{display:none}
   #recBtn .lbl{display:none}
+  #empty .hint{display:none}#empty b{font-size:16px}
   #tCur{font-size:17px}.tile .sep{margin:0 8px}
   .row{gap:6px}input[type=range]{width:auto;flex:1;min-width:70px}label.ctl{flex:1 1 150px}
   .credit{flex-basis:100%;text-align:center;margin:0}
@@ -88,7 +89,7 @@ input[type=range]{width:120px;accent-color:var(--felt);height:32px}
   <span class="tile" aria-label="Wiedergabezeit"><span id="tCur">0:00.0</span><span class="sep"></span><span id="tTot">0:00.0</span></span>
   <div><button id="midiBtn" hidden>MIDI<span class="lg"> speichern</span></button></div>
 </div>
-<div id="rollWrap"><canvas id="roll"></canvas><div id="empty"><div><b>Audio- oder Videodatei wählen, hierher ziehen oder aufnehmen</b>MP3, M4A, WAV, MP4, MOV (auch iPad-Bildschirmaufnahmen) … Die Datei bleibt auf deinem Gerät.</div></div></div>
+<div id="rollWrap"><canvas id="roll"></canvas><div id="empty"><div><b>Audio- oder Videodatei wählen, hierher ziehen oder aufnehmen</b><span class="hint">MP3, M4A, WAV, MP4, MOV (auch iPad-Bildschirmaufnahmen) … Die Datei bleibt auf deinem Gerät.</span></div></div></div>
 <div class="transport">
   <canvas id="tl" aria-label="Zeitleiste: tippen zum Springen, ziehen für Loop-Bereich"></canvas>
   <div class="row">
@@ -378,12 +379,16 @@ const rec = (() => { let r = null;
   // iPad/Safari: Mikrofon nur ohne laufenden Web-Audio-Kontext öffnen (sonst InvalidStateError),
   // daher MediaRecorder statt Web Audio. Ohne MediaRecorder: Rückfall auf Web Audio (WAV).
   const pick = () => ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || '';
+  const session = () => { if (navigator.audioSession) navigator.audioSession.type = 'playback'; };   // nach der Aufnahme zurück
   async function start() {
     if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('Dieser Browser gibt das Mikrofon hier nicht frei'), { name: 'NoMediaDevices' });
     player.reset(audio.currentTime); try { await player.ac?.suspend(); } catch (e) {}
+    // iOS: Die App steht sonst auf "playback" (hörbar trotz Stummschalter) – damit ist kein Mikrofon erlaubt
+    if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
-    catch (e) { if (e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e) { if (e.name === 'NotAllowedError') { session(); throw e; }
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e2) { session(); throw e2; } }
     const t0 = Date.now(), timer = setInterval(() => status('● Aufnahme ' + fmt((Date.now() - t0) / 1000).replace(/\.\d$/, '')), 250);
     if (window.MediaRecorder) {
       const type = pick(), mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 256000 } : undefined), chunks = [];
@@ -403,7 +408,7 @@ const rec = (() => { let r = null;
   }
   async function stop() {
     const { stream, timer, t0, finish } = r; r = null; clearInterval(timer);
-    const blob = await finish(); stream.getTracks().forEach((t) => t.stop());
+    const blob = await finish(); stream.getTracks().forEach((t) => t.stop()); session();
     if (Date.now() - t0 < 1000 || !blob.size) { status('Aufnahme zu kurz'); return null; }
     return blob;
   }
