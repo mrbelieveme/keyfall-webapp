@@ -443,6 +443,15 @@ $('recBtn').onclick = async () => {
   } catch (e) { console.error(e); status('Aufnahme: ' + e.name + ' – ' + (e.message || 'ohne Text')); }
 };
 
+/* ---------- Vollbild: als installierte App ohnehin; im Browser beim ersten Tippen (iPad, Mac, Android) ---------- */
+const installed = navigator.standalone || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+const fsEl = document.documentElement, fsReq = fsEl.requestFullscreen || fsEl.webkitRequestFullscreen;
+if (!installed && fsReq) document.addEventListener('pointerup', (e) => {
+  if (document.fullscreenElement || document.webkitFullscreenElement) return;
+  if (e.target.closest('label.file')) return;               // Dateiauswahl nicht stören
+  try { const r = fsReq.call(fsEl, { navigationUI: 'hide' }); r?.catch?.(() => {}); } catch (err) { /* nicht unterstützt */ }
+}, true);
+
 /* ---------- MIDI speichern: iPad/iPhone über das Teilen-Menü, sonst als Download ---------- */
 $('midiBtn').onclick = async () => {
   if (!S.notes.length) return;
