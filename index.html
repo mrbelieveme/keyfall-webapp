@@ -61,7 +61,7 @@ input[type=range]{width:120px;accent-color:var(--felt);height:32px}
 @media(max-width:600px){
   .top{grid-template-columns:auto auto 1fr auto;grid-template-areas:"file rec tile midi" "st st st st";row-gap:6px;padding-bottom:8px}
   .top>div{display:contents}
-  .top .file{grid-area:file}#recBtn{grid-area:rec}#midiBtn{grid-area:midi}.top .tile{grid-area:tile;justify-self:center;padding:0 10px}
+  .top .file{grid-area:file}#recBtn{grid-area:rec}#notesBtn{grid-area:midi}#midiBtn{display:none}.top .tile{grid-area:tile;justify-self:center;padding:0 10px}
   #status{grid-area:st;text-align:center;min-height:18px;font-size:13px}#status:empty{display:none}
   #recBtn .lbl{display:none}
   #empty .hint{display:none}#empty b{font-size:16px}
@@ -81,13 +81,25 @@ input[type=range]{width:120px;accent-color:var(--felt);height:32px}
   .credit{white-space:nowrap;margin-left:8px}
   #empty b{font-size:16px}
 }
+/* Notenblatt */
+#sheet{position:fixed;inset:0;z-index:20;background:#e9e6df;display:flex;flex-direction:column}
+#sheet[hidden]{display:none}
+.sheetBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:var(--bg);padding:calc(8px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 8px calc(14px + env(safe-area-inset-left));border-bottom:1px solid var(--line)}
+.sheetBar .sp{flex:1}
+.sheetBar input[type=number]{width:64px;min-height:38px;background:#1d1d22;border:1px solid #34343c;border-radius:10px;padding:0 8px;text-align:center}
+#sheetInfo{color:var(--dim);font-size:13px;width:100%;order:9}
+#pages{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:14px calc(10px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left))}
+#pages>div{background:#fff;border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,.18);max-width:1100px;margin:0 auto;padding:8px 0}
+#pages .msg{color:#555;text-align:center;padding:40px 10px;font-size:15px}
+#pdfHost{position:fixed;left:-99999px;top:0;width:1000px;background:#fff}
+@media(max-width:600px){.sheetBar{gap:6px}.sheetBar .seg button{padding:0 8px}.sheetBar .sp,.sheetBar .tl{display:none}.sheetBar label.ctl{flex:none}}
 </style>
 </head>
 <body>
 <div class="top">
   <div><label class="file"><span class="lg">Audio oder Video wählen</span><span class="sm">Datei</span><input id="file" type="file" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.flac,.ogg,.mp4,.mov,.m4v"></label><button id="recBtn" aria-pressed="false" aria-label="Aufnehmen"><span>●</span><span class="lbl"> Aufnehmen</span></button><span id="status"></span></div>
   <span class="tile" aria-label="Wiedergabezeit"><span id="tCur">0:00.0</span><span class="sep"></span><span id="tTot">0:00.0</span></span>
-  <div><button id="midiBtn" hidden>MIDI<span class="lg"> speichern</span></button></div>
+  <div><button id="notesBtn" hidden>Noten</button><button id="midiBtn" hidden>MIDI<span class="lg"> speichern</span></button></div>
 </div>
 <div id="rollWrap"><canvas id="roll"></canvas><div id="empty"><div><b>Audio- oder Videodatei wählen, hierher ziehen oder aufnehmen</b><span class="hint">MP3, M4A, WAV, MP4, MOV (auch iPad-Bildschirmaufnahmen) … Die Datei bleibt auf deinem Gerät.</span></div></div></div>
 <div class="transport">
@@ -102,10 +114,23 @@ input[type=range]{width:120px;accent-color:var(--felt);height:32px}
     <label class="ctl">Vorschau <input id="look" type="range" min="1.5" max="10" step="0.5" value="4"><span id="lookV">4 s</span></label>
     <button id="rangeBtn" aria-pressed="false">88 Tasten</button>
     <button id="namesBtn" aria-pressed="false">Notennamen</button>
-    <span class="credit">Keyfall · Erkennung: Transkun (MIT) · Klang: Salamander Grand Piano, A. Holm (CC BY 3.0)</span>
+    <span class="credit">Keyfall · Erkennung: Transkun (MIT) · Klang: Salamander Grand Piano, A. Holm (CC BY 3.0) · Notensatz: OpenSheetMusicDisplay (BSD)</span>
   </div>
 </div>
+<div id="sheet" hidden>
+  <div class="sheetBar">
+    <button id="sheetClose" aria-label="Notenblatt schließen">✕</button>
+    <span class="seg" id="meterSeg" aria-label="Taktart"><button data-v="0" class="on">Auto</button><button data-v="4">4/4</button><button data-v="3">3/4</button><button data-v="2">2/4</button></span>
+    <label class="ctl"><span class="tl">Tempo</span> <input id="bpmIn" type="number" min="30" max="240" step="1" inputmode="numeric" aria-label="Tempo in Schlägen pro Minute"></label>
+    <span class="sp"></span>
+    <button id="pdfBtn">PDF</button><button id="xmlBtn">MusicXML</button><button id="midiBtn2">MIDI</button>
+    <div id="sheetInfo"></div>
+  </div>
+  <div id="pages"></div>
+</div>
+<div id="pdfHost" aria-hidden="true"></div>
 <audio id="audio" preload="auto"></audio>
+<script src="score.js"></script>
 <script src="midi.js"></script>
 <script>
 {
@@ -156,7 +181,7 @@ const engine = (() => {
 /* ---------- Datei laden + erkennen ---------- */
 async function loadBlob(blob, name, asWav) {
   try {
-    engine.stop(); S.pcm = null; S.notes = []; S.pedal = [];               // vorherige Erkennung beenden, Speicher freigeben
+    engine.stop(); S.pcm = null; S.notes = []; S.pedal = []; $('midiBtn').hidden = $('notesBtn').hidden = true;               // vorherige Erkennung beenden, Speicher freigeben
     S.name = name; progress(0);
     // direkt in 44,1 kHz dekodieren (das braucht Transkun), ohne echtes Audiogerät
     const ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
@@ -198,7 +223,7 @@ async function transcribe() {
   try {
     ({ notes: S.notes, pedal: S.pedal } = S.result = await job.done);
     fitRange(); player.reset(audio.currentTime);
-    $('midiBtn').hidden = false;
+    $('midiBtn').hidden = $('notesBtn').hidden = false;
     status(S.name);
   } catch (e) { if (e.message !== 'abgebrochen') { console.error(e); status('Fehler bei der Erkennung: ' + e.message); } }
   finally { if (S.running === job.id) { S.running = null; wakeLock?.release(); wakeLock = null; } }
@@ -453,15 +478,68 @@ if (!installed && fsReq) document.addEventListener('pointerup', (e) => {
 }, true);
 
 /* ---------- MIDI speichern: iPad/iPhone über das Teilen-Menü, sonst als Download ---------- */
-$('midiBtn').onclick = async () => {
-  if (!S.notes.length) return;
-  const name = (S.name || 'aufnahme').replace(/\.[^.]+$/, '').replace(/[^\w\-äöüÄÖÜß ]+/g, '_') + '.mid';
-  const file = new File([MIDI.toFile(S.notes, S.pedal)], name, { type: 'audio/midi' });
+const baseName = () => (S.name || 'aufnahme').replace(/\.[^.]+$/, '').replace(/[^\w\-äöüÄÖÜß ]+/g, '_');
+async function saveFile(file) {
   try {
     if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
-    else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }
-  } catch (e) { if (e.name !== 'AbortError') status('MIDI nicht gespeichert: ' + e.message); }
-};
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }
+  } catch (e) { if (e.name !== 'AbortError') status(file.name + ' nicht gespeichert: ' + e.message); }
+}
+$('midiBtn').onclick = $('midiBtn2').onclick = () => { if (S.notes.length) saveFile(new File([MIDI.toFile(S.notes, S.pedal)], baseName() + '.mid', { type: 'audio/midi' })); };
+
+/* ---------- Notenblatt: Noten setzen (OpenSheetMusicDisplay), PDF (jsPDF + svg2pdf), MusicXML ---------- */
+const sheet = (() => {
+  let libs = null, osmd = null, xml = '', A = null, meterSel = 0, src = null;
+  const load = (f) => new Promise((res, rej) => { const el = document.createElement('script'); el.src = f; el.onload = res; el.onerror = () => rej(new Error(f + ' fehlt')); document.head.appendChild(el); });
+  const loadLibs = () => libs || (libs = load('lib/osmd.min.js').then(() => load('lib/jspdf.umd.min.js')).then(() => load('lib/svg2pdf.umd.min.js')).catch((e) => { libs = null; throw e; }));
+  const KEYS = { major: { '-7': 'Ces', '-6': 'Ges', '-5': 'Des', '-4': 'As', '-3': 'Es', '-2': 'B', '-1': 'F', 0: 'C', 1: 'G', 2: 'D', 3: 'A', 4: 'E', 5: 'H', 6: 'Fis', 7: 'Cis' },
+    minor: { '-6': 'es', '-5': 'b', '-4': 'f', '-3': 'c', '-2': 'g', '-1': 'd', 0: 'a', 1: 'e', 2: 'h', 3: 'fis', 4: 'cis', 5: 'gis', 6: 'dis' } };
+  const opts = (fmt) => ({ backend: 'svg', autoResize: false, drawTitle: true, drawComposer: true, drawCredits: true, drawPartNames: false, autoBeam: true, pageFormat: fmt, pageBackgroundColor: '#FFFFFF', drawingParameters: 'compacttight' });
+  function build() {
+    const bpm = +$('bpmIn').value || 0;
+    A = Score.analyze(S.notes, { beats: meterSel || 0, bpm: bpm >= 30 ? bpm : 0 });
+    if (!A) return false;
+    xml = Score.toMusicXML(A, baseName());
+    $('bpmIn').placeholder = A.bpm; if (!bpm) $('bpmIn').value = '';
+    $('sheetInfo').textContent = KEYS[A.key.mode][A.key.fifths] + (A.key.mode === 'major' ? '-Dur' : '-Moll') + ' · ' + A.beatsPerBar + '/4 · Tempo ' + (bpm || A.bpm) + ' · ' + A.nBars + ' Takte' + (meterSel && bpm ? '' : ' · automatisch erkannt, bitte prüfen');
+    return true;
+  }
+  async function render() {
+    const host = $('pages'); host.innerHTML = '<div class="msg">Noten werden gesetzt …</div>';
+    try {
+      await loadLibs();
+      if (!build()) { host.innerHTML = '<div class="msg">Keine Noten erkannt.</div>'; return; }
+      host.innerHTML = '<div id="osmdBox"></div>';
+      osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay($('osmdBox'), opts('Endless'));
+      await osmd.load(xml);
+      osmd.zoom = Math.max(0.5, Math.min(1, host.clientWidth / 1000));
+      osmd.render(); src = S.notes;
+    } catch (e) { console.error(e); host.innerHTML = '<div class="msg">Notenblatt nicht möglich: ' + e.message + '</div>'; }
+  }
+  async function pdf() {
+    if (!xml) return; const b = $('pdfBtn'); b.disabled = true; b.textContent = 'PDF …';
+    try {
+      await loadLibs(); const host = $('pdfHost'); host.innerHTML = '';
+      const o = new opensheetmusicdisplay.OpenSheetMusicDisplay(host, opts('A4_P'));
+      await o.load(xml); o.zoom = 1.5; o.render();
+      const pages = [...host.querySelectorAll('svg')], doc = new jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+      // svg2pdf kennt keine pt-Angaben bei Schriftgrößen (Tempoangabe verschwand) → in px umrechnen
+      host.querySelectorAll('[font-size$="pt"]').forEach((t) => t.setAttribute('font-size', parseFloat(t.getAttribute('font-size')) * 4 / 3 + 'px'));
+      for (let i = 0; i < pages.length; i++) { if (i) doc.addPage(); await doc.svg(pages[i], { x: 0, y: 0, width: 210, height: 297 }); }
+      doc.setProperties({ title: baseName(), creator: 'Keyfall' });
+      host.innerHTML = '';
+      await saveFile(new File([doc.output('arraybuffer')], baseName() + '.pdf', { type: 'application/pdf' }));
+    } catch (e) { console.error(e); $('sheetInfo').textContent = 'PDF fehlgeschlagen: ' + e.message; }
+    finally { b.disabled = false; b.textContent = 'PDF'; }
+  }
+  $('notesBtn').onclick = () => { if (!S.notes.length) return; $('sheet').hidden = false; if (src !== S.notes) render(); };
+  $('sheetClose').onclick = () => { $('sheet').hidden = true; };
+  $('meterSeg').onclick = (e) => { const v = e.target.dataset.v; if (v == null) return; meterSel = +v; segment('meterSeg', v); render(); };
+  $('bpmIn').onchange = () => render();
+  $('xmlBtn').onclick = () => { if (xml) saveFile(new File([xml], baseName() + '.musicxml', { type: 'application/vnd.recordare.musicxml+xml' })); };
+  $('pdfBtn').onclick = pdf;
+  return { render };
+})();
 
 /* ---------- Bildschirm-Schleife ---------- */
 function frame() {

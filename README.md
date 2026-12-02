@@ -14,12 +14,16 @@ Auf dem iPad in Safari: Teilen → „Zum Home-Bildschirm“.
 - Tempo 25–150 %, Loop (Kachel oder Ziehen auf der Zeitleiste)
 - Wiedergabe: Aufnahme, MIDI oder beides
 - MIDI-Datei speichern
+- Notenblatt (Violin- und Bassschlüssel) mit automatisch erkanntem Tempo, Takt und Tonart; Export als PDF und MusicXML
+- Aufnahme direkt übers Mikrofon
 - Läuft nach dem ersten Laden auch offline; die Audiodatei verlässt das Gerät nie
 
 ## Technik
 - `tk.js` – Transkun 2.0 in JavaScript (Merkmale, Semi-CRF-Dekodierung, Segmente), abgeglichen mit dem PyTorch-Original
 - `engine.js` – Erkennung in einem Web Worker mit ONNX Runtime Web (WebAssembly, mehrere Kerne)
 - `midi.js` – MIDI-Datei schreiben und Flügel-Samples synchron zur Wiedergabe abspielen
+- `score.js` – aus MIDI ein Notenblatt: Schlagerkennung, Taktart, Quantisierung auf Sechzehntel, Aufteilung auf zwei Hände, Tonart, MusicXML
+- `lib/` – Notensatz und PDF (OpenSheetMusicDisplay, jsPDF, svg2pdf.js), wird erst beim Öffnen des Notenblatts geladen
 - `sw.js` – Offline-Speicher und Cross-Origin-Isolation
 - `models/` – Transkun-Netze als ONNX (16-Bit-Gewichte)
 
@@ -28,3 +32,5 @@ Auf dem iPad in Safari: Teilen → „Zum Home-Bildschirm“.
 - ONNX Runtime Web – Microsoft, MIT-Lizenz
 - Salamander Grand Piano – Alexander Holm, CC BY 3.0 (über Tone.js-Audio)
 - Manrope – Mikhail Sharanda, SIL Open Font License 1.1
+- OpenSheetMusicDisplay – PhonicScore, BSD-3-Clause
+- jsPDF – MIT-Lizenz; svg2pdf.js – yWorks, MIT-Lizenz (Lizenztexte in `lib/LICENSES.txt`)
