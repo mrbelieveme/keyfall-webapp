@@ -41,9 +41,10 @@
       for (const h of this.held.values()) this.release(h.v, this.ac.currentTime, 0.08);
       this.held.clear();
     }
+    // Abdämpfen; stop() nur einmal je Stimme (Safari wirft beim zweiten Aufruf und die Stimme liefe weiter)
     release(v, at, tc = 0.1) {
       v.g.gain.cancelScheduledValues(at); v.g.gain.setTargetAtTime(0, at, tc);
-      try { v.src.stop(at + tc * 8); } catch (e) { /* schon gestoppt */ }
+      if (v.stopAt > at + tc * 8) { v.stopAt = at + tc * 8; try { v.src.stop(v.stopAt); } catch (e) { /* nichts */ } }
     }
     // t: aktuelle Medienzeit, rate: Abspieltempo, limit: Loop-Ende
     tick(notes, pedal, t, rate, limit) {
@@ -65,7 +66,7 @@
       if (!this.samples || this.ac.state !== 'running') return;
       const now = this.ac.currentTime, want = new Map(active.map((n) => [n.pitch, n]));
       for (const [p, h] of this.held) if (want.get(p) !== h.n) { this.release(h.v, now); this.held.delete(p); }
-      for (const [p, n] of want) if (!this.held.has(p)) this.held.set(p, { n, v: this.voice(p, n.vel / 127, now, now + 60) });
+      for (const [p, n] of want) if (!this.held.has(p)) this.held.set(p, { n, v: this.voice(p, n.vel / 127, now, Infinity) });
     }
     voice(p, v, at, off) {
       const ac = this.ac, s = this.samples.reduce((a, b) => Math.abs(b.p - p) < Math.abs(a.p - p) ? b : a);
@@ -74,7 +75,7 @@
       lp.frequency.value = 700 * 2 ** (v * 4.8);          // leise Töne klingen dunkler
       g.gain.value = 0.15 + 0.85 * v * v;
       src.connect(lp).connect(g).connect(this.out);
-      const vc = { src, g }; src.start(at, s.off); this.release(vc, Math.max(off, at + 0.05));
+      const vc = { src, g, stopAt: Infinity }; src.start(at, s.off); if (off < Infinity) this.release(vc, Math.max(off, at + 0.05));
       src.onended = () => { g.disconnect(); if (this.voices.get(p) === vc) this.voices.delete(p); };
       return vc;
     }

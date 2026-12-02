@@ -136,12 +136,24 @@ async function loadBlob(blob, name) {
     const pcm = dec.getChannelData(0).slice();                               // Mono = Mittel der Kanäle
     for (let c = 1; c < dec.numberOfChannels; c++) { const x = dec.getChannelData(c); for (let i = 0; i < pcm.length; i++) pcm[i] += x[i]; }
     if (dec.numberOfChannels > 1) for (let i = 0; i < pcm.length; i++) pcm[i] /= dec.numberOfChannels;
+    // Videos (z. B. Bildschirmaufnahmen): nur die Tonspur als WAV abspielen, Springen bleibt so leichtgewichtig
+    const src = /^video\//.test(blob.type) || /\.(mp4|mov|m4v)$/i.test(name) ? toWav(dec) : blob;
     Object.assign(S, { name, pcm, result: null, markA: null, dur: dec.duration, A: 0, B: dec.duration, loop: false, peaks: peaks(pcm, 1600) });
     if (audio.src) URL.revokeObjectURL(audio.src);
-    audio.src = URL.createObjectURL(blob); audio.currentTime = 0;
+    audio.src = URL.createObjectURL(src); audio.currentTime = 0;
     tlBase = null; syncLoopBtn(); $('empty').style.display = 'none';
     transcribe();
   } catch (e) { console.error(e); status('Fehler: ' + (e && e.message ? e.message : e) + ' (Format nicht unterstützt?)'); }
+}
+
+function toWav(dec) {   // 16 bit, bis zu 2 Kanäle, 44,1 kHz
+  const ch = Math.min(2, dec.numberOfChannels), n = dec.length, d = new DataView(new ArrayBuffer(44 + n * ch * 2));
+  const w = (o, t) => [...t].forEach((c, i) => d.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); d.setUint32(4, 36 + n * ch * 2, true); w(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, ch, true);
+  d.setUint32(24, dec.sampleRate, true); d.setUint32(28, dec.sampleRate * ch * 2, true); d.setUint16(32, ch * 2, true); d.setUint16(34, 16, true); w(36, 'data'); d.setUint32(40, n * ch * 2, true);
+  const x = [...Array(ch)].map((_, c) => dec.getChannelData(c));
+  for (let i = 0, o = 44; i < n; i++) for (let c = 0; c < ch; c++, o += 2) d.setInt16(o, Math.max(-1, Math.min(1, x[c][i])) * 32767, true);
+  return new Blob([d.buffer], { type: 'audio/wav' });
 }
 
 let wakeLock = null;
@@ -282,12 +294,14 @@ tl.addEventListener('pointerup', () => { if (!tlPtr) return;
 
 /* ---------- Spulen im Notenfall ---------- */
 let rp = null;
-roll.addEventListener('pointerdown', (e) => { if (!S.dur) return; roll.setPointerCapture(e.pointerId); player.start(); player.reset(audio.currentTime); rp = { y: e.clientY, t: audio.currentTime, was: !audio.paused }; audio.pause(); });
-roll.addEventListener('pointermove', (e) => { if (!rp) return;   // spulen; Noten über der Klaviatur klingen
-  const t = Math.max(0, Math.min(S.dur - 0.01, rp.t + (e.clientY - rp.y) * S.look / (roll.clientHeight - kbHeight(roll.clientHeight) - 6)));
-  player.hold(S.notes.filter((n) => n.start <= t && n.end > t));
-  seek(t); });
-const endScrub = () => { if (!rp) return; const was = rp.was; rp = null; player.reset(audio.currentTime); if (was) play(); };
+// Spulen: nur die Anzeige folgt dem Finger, die Aufnahme springt erst beim Loslassen
+// (ständiges Springen im Medium bremst Safari – besonders bei Videodateien – bis zum Stillstand)
+roll.addEventListener('pointerdown', (e) => { if (!S.dur) return; roll.setPointerCapture(e.pointerId); player.start(); player.reset(audio.currentTime);
+  rp = { y: e.clientY, t0: audio.currentTime, t: audio.currentTime, was: !audio.paused }; audio.pause(); });
+roll.addEventListener('pointermove', (e) => { if (!rp) return;   // Noten über der Klaviatur klingen
+  rp.t = Math.max(0, Math.min(S.dur - 0.01, rp.t0 + (e.clientY - rp.y) * S.look / (roll.clientHeight - kbHeight(roll.clientHeight) - 6)));
+  player.hold(S.notes.filter((n) => n.start <= rp.t && n.end > rp.t)); });
+const endScrub = () => { if (!rp) return; const { t, was } = rp; rp = null; seek(t); player.reset(t); if (was) play(); };
 roll.addEventListener('pointerup', endScrub); roll.addEventListener('pointercancel', endScrub);
 
 /* ---------- Transport + MIDI-Wiedergabe ---------- */
@@ -345,7 +359,7 @@ $('midiBtn').onclick = async () => {
 
 /* ---------- Bildschirm-Schleife ---------- */
 function frame() {
-  let t = audio.currentTime || 0;
+  let t = rp ? rp.t : audio.currentTime || 0;
   if (S.loop && !audio.paused && t >= S.B) { audio.currentTime = t = S.A; }
   if (!audio.paused && S.hear !== 'audio') player.tick(S.notes, S.pedal, t, audio.playbackRate, S.loop ? S.B : Infinity);
   $('tCur').textContent = fmt(t); $('tTot').textContent = fmt(S.dur);
