@@ -329,18 +329,32 @@ roll.addEventListener('pointerdown', (e) => { if (!S.dur) return; roll.setPointe
 roll.addEventListener('pointermove', (e) => { if (!rp) return;   // Noten über der Klaviatur klingen
   rp.t = Math.max(0, Math.min(S.dur - 0.01, rp.t0 + (e.clientY - rp.y) * S.look / (roll.clientHeight - kbHeight(roll.clientHeight) - 6)));
   player.hold(S.notes.filter((n) => n.start <= rp.t && n.end > rp.t)); });
-const endScrub = () => { if (!rp) return; const { t, was } = rp; rp = null; seek(t); player.reset(t); if (was) play(); };
+const endScrub = () => { if (!rp) return; const { t, was } = rp; rp = null; seek(t); player.reset(t); if (was) play();
+  // Nur Aufnahme zu hören: Klavier-Audio danach schlafen legen, damit iOS nicht zwei Audio-Wege parallel offen hält
+  clearTimeout(endScrub.z); endScrub.z = setTimeout(() => { if (!rp && S.hear === 'audio') player.ac?.suspend().catch(() => {}); }, 900); };
 roll.addEventListener('pointerup', endScrub); roll.addEventListener('pointercancel', endScrub);
 
 /* ---------- Transport + MIDI-Wiedergabe ---------- */
 const player = new MIDI.Player('piano-samples.txt');
 if (navigator.audioSession) navigator.audioSession.type = 'playback';   // iOS: auch bei Stummschalter hörbar
 function seek(t) { if (S.dur) audio.currentTime = Math.max(0, Math.min(S.dur - 0.01, t)); }
-function play() { if (!S.dur) return;
+// Wächter: läuft die Wiedergabe nach dem Start nicht an (iOS bleibt nach vielen Sprüngen manchmal hängen),
+// wird die Tonspur an derselben Stelle neu geladen und erneut gestartet
+let wd = null, ticks = 0;
+audio.addEventListener('timeupdate', () => { ticks++; });
+function play(retry) { if (!S.dur) return;
   if (S.hear !== 'audio') player.start();
   if (S.loop && (audio.currentTime < S.A || audio.currentTime >= S.B)) audio.currentTime = S.A;
-  audio.play().catch((e) => status('Wiedergabe blockiert: ' + e.message)); }
-const toggle = () => audio.paused ? play() : audio.pause();
+  const t0 = audio.currentTime, n0 = ticks; clearTimeout(wd);
+  audio.play().catch((e) => { if (e.name === 'AbortError') return; if (!retry) return revive(t0); status('Wiedergabe blockiert: ' + e.name + ' – ' + e.message); });
+  wd = setTimeout(() => { if (!audio.paused && !rp && ticks === n0) { if (!retry) revive(t0); else status('Wiedergabe hängt (Status ' + audio.readyState + '/' + audio.networkState + ')'); } }, 1500);
+}
+function revive(t) {
+  const url = audio.src; audio.pause(); audio.removeAttribute('src'); audio.load();
+  audio.src = url; audio.load();
+  audio.addEventListener('loadedmetadata', () => { if (audio.src !== url) return; audio.currentTime = t; play(true); }, { once: true });
+}
+const toggle = () => { if (audio.paused) play(); else { clearTimeout(wd); audio.pause(); } };
 for (const ev of ['play', 'pause', 'seeking', 'ratechange']) audio.addEventListener(ev, () => { if (!rp) player.reset(audio.currentTime); });
 audio.addEventListener('play', () => { $('play').textContent = '❚❚'; $('play').setAttribute('aria-label', 'Pause'); });
 audio.addEventListener('pause', () => { $('play').textContent = '▶'; $('play').setAttribute('aria-label', 'Abspielen'); });
