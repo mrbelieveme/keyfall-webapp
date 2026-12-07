@@ -154,7 +154,7 @@
     const groups = []; for (const n of notes) { const g = groups[groups.length - 1]; if (g && g[0].q === n.q) g.push(n); else groups.push([n]); }
     splitHands(groups);
     const k = key(notes), spell = speller(k.fifths);
-    const bar = m.M * Q, total = Math.max(...notes.map((n) => n.qe)), nBars = Math.ceil(total / bar);
+    const bar = m.M * Q;
     const bpm = opt.bpm ? Math.round(opt.bpm) : Math.round(60 / per);
     // je Hand: Akkorde mit Länge bis höchstens zum nächsten Anschlag; kleine Lücken schließen (legato)
     const staves = [0, 1].map((h) => {
@@ -162,10 +162,14 @@
       for (const n of hs) { const c = ch[ch.length - 1]; if (c && c.q === n.q) { if (!c.ps.includes(n.pitch)) c.ps.push(n.pitch); c.qe = Math.max(c.qe, n.qe); } else ch.push({ q: n.q, qe: n.qe, ps: [n.pitch] }); }
       for (let i = 0; i < ch.length; i++) { const c = ch[i], nx = i + 1 < ch.length ? ch[i + 1].q : Infinity;
         if (c.qe > nx) c.qe = nx;                                                  // nicht über den nächsten Anschlag
-        else if (nx - c.qe <= Math.max(1, (c.qe - c.q) / 4)) c.qe = nx;            // kleine Lücke schließen (legato)
+        else if (nx - c.qe <= Math.max(1, (c.qe - c.q) / 3)) c.qe = nx;            // kleine Lücke schließen (legato)
         c.ps.sort((a, b) => a - b); }
       return ch;
     });
+    // Schlussakkord: Nachklingen nicht über den Taktstrich hinaus notieren
+    const lastQ = Math.max(...staves.map((ch) => ch.length ? ch[ch.length - 1].q : 0));
+    for (const ch of staves) { const c = ch[ch.length - 1]; if (c && c.q === lastQ) c.qe = Math.min(c.qe, (Math.floor(c.q / bar) + 1) * bar); }
+    const nBars = Math.ceil(Math.max(...staves.flatMap((ch) => ch.map((c) => c.qe))) / bar);
     return { beatsPerBar: m.M, firstBeat, bpm, key: k, spell, staves, bar, nBars, Q, beats };
   }
 
