@@ -16,6 +16,7 @@ Auf dem iPad in Safari: Teilen → „Zum Home-Bildschirm“.
 - MIDI-Datei speichern
 - Notenblatt (Violin- und Bassschlüssel) mit automatisch erkanntem Tempo, Takt und Tonart; Export als PDF und MusicXML
 - Aufnahme direkt übers Mikrofon
+- Ton aus einem Video-Link (YouTube, Instagram): am Computer (Chrome/Edge) wird der Ton des Video-Tabs aufgenommen, auf iPad/iPhone über die Bildschirmaufnahme; direkte Links auf Audiodateien werden geladen. Keyfall lädt nichts von YouTube oder Instagram herunter.
 - Läuft nach dem ersten Laden auch offline; die Audiodatei verlässt das Gerät nie
 
 ## Technik
