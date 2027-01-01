@@ -41,16 +41,6 @@ button.big{min-width:56px;font-size:18px}
 .file{position:relative;overflow:hidden;display:inline-flex;align-items:center;background:var(--ivory);color:#111;border-radius:10px;padding:0 16px;min-height:40px;font-weight:600;cursor:pointer}
 .file input{position:absolute;inset:0;opacity:0;cursor:pointer}
 #recBtn{color:#ff6b6b;font-weight:600}#recBtn.on{color:#fff}
-#linkBtn2{display:none}
-#linkDlg{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.6);display:grid;place-items:center;padding:16px}
-#linkDlg[hidden]{display:none}
-#linkDlg .box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;width:min(560px,100%);display:grid;gap:12px;max-height:90vh;overflow:auto}
-#linkDlg .row{display:flex;align-items:center;gap:8px}#linkDlg .sp{flex:1}
-#urlIn{width:100%;min-height:44px;background:#101013;border:1px solid #34343c;border-radius:10px;padding:0 12px;font-size:16px;-webkit-user-select:text;user-select:text}
-#linkSteps{display:grid;gap:10px;color:var(--dim);font-size:14px}
-#linkSteps ol{margin:0;padding-left:20px;display:grid;gap:8px}#linkSteps li b{color:var(--ink)}
-#linkSteps button{justify-self:start}#linkSteps .go{background:var(--ivory);color:#111;border-color:var(--ivory);font-weight:600}
-#linkSteps .note{font-size:12px;color:#77736c}
 #status{color:var(--dim);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #rollWrap{flex:1;position:relative;min-height:180px}
 #roll{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
@@ -74,7 +64,6 @@ input[type=range]{width:120px;accent-color:var(--felt);height:32px}
   .top .file{grid-area:file}#recBtn{grid-area:rec}#notesBtn{grid-area:midi}#midiBtn{display:none}.top .tile{grid-area:tile;justify-self:center;padding:0 10px}
   #status{grid-area:st;text-align:center;min-height:18px;font-size:13px}#status:empty{display:none}
   #recBtn .lbl{display:none}
-  #linkBtn{display:none}#linkBtn2{display:inline-flex}
   #empty .hint{display:none}#empty b{font-size:16px}
   #tCur{font-size:17px}.tile .sep{margin:0 8px}
   .row{gap:6px}input[type=range]{width:auto;flex:1;min-width:70px}label.ctl{flex:1 1 150px}
@@ -109,7 +98,7 @@ input[type=range]{width:120px;accent-color:var(--felt);height:32px}
 </head>
 <body>
 <div class="top">
-  <div><label class="file"><span class="lg">Audio oder Video wählen</span><span class="sm">Datei</span><input id="file" type="file" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.flac,.ogg,.mp4,.mov,.m4v"></label><button id="recBtn" aria-pressed="false" aria-label="Aufnehmen"><span>●</span><span class="lbl"> Aufnehmen</span></button><button id="linkBtn" class="linkBtn">Link</button><span id="status"></span></div>
+  <div><label class="file"><span class="lg">Audio oder Video wählen</span><span class="sm">Datei</span><input id="file" type="file" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.flac,.ogg,.mp4,.mov,.m4v"></label><button id="recBtn" aria-pressed="false" aria-label="Aufnehmen"><span>●</span><span class="lbl"> Aufnehmen</span></button><span id="status"></span></div>
   <span class="tile" aria-label="Wiedergabezeit"><span id="tCur">0:00.0</span><span class="sep"></span><span id="tTot">0:00.0</span></span>
   <div><button id="notesBtn" hidden>Noten</button><button id="midiBtn" hidden>MIDI<span class="lg"> speichern</span></button></div>
 </div>
@@ -126,7 +115,6 @@ input[type=range]{width:120px;accent-color:var(--felt);height:32px}
     <label class="ctl">Vorschau <input id="look" type="range" min="1.5" max="10" step="0.5" value="4"><span id="lookV">4 s</span></label>
     <button id="rangeBtn" aria-pressed="false">88 Tasten</button>
     <button id="namesBtn" aria-pressed="false">Notennamen</button>
-    <button id="linkBtn2" class="linkBtn">Video-Link</button>
     <span class="credit">Keyfall · Erkennung: Transkun (MIT) · Klang: Salamander Grand Piano, A. Holm (CC BY 3.0) · Notensatz: OpenSheetMusicDisplay (BSD)</span>
   </div>
 </div>
@@ -143,11 +131,6 @@ input[type=range]{width:120px;accent-color:var(--felt);height:32px}
   <div id="pages"></div>
 </div>
 <div id="pdfHost" aria-hidden="true"></div>
-<div id="linkDlg" hidden><div class="box" role="dialog" aria-label="Ton aus einem Video-Link">
-  <div class="row"><b>Ton aus einem Video-Link</b><span class="sp"></span><button id="linkClose" aria-label="Schließen">✕</button></div>
-  <input id="urlIn" type="url" inputmode="url" autocomplete="off" placeholder="YouTube-, Instagram- oder Audio-Link einfügen">
-  <div id="linkSteps"></div>
-</div></div>
 <audio id="audio" preload="auto"></audio>
 <script src="score.js"></script>
 <script src="midi.js"></script>
@@ -461,128 +444,61 @@ const rec = (() => { let r = null;
   // daher MediaRecorder statt Web Audio. Ohne MediaRecorder: Rückfall auf Web Audio (WAV).
   const pick = () => ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || '';
   const session = () => { if (navigator.audioSession) navigator.audioSession.type = 'playback'; };   // nach der Aufnahme zurück
-  const raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
-  // Ton eines anderen Browser-Tabs (Chrome/Edge am Computer): der Nutzer wählt den Tab und schaltet „Tab-Audio teilen“ ein
-  async function tabStream() {
-    const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { ...raw, suppressLocalAudioPlayback: false }, selfBrowserSurface: 'exclude', systemAudio: 'include', surfaceSwitching: 'include', preferCurrentTab: false });
-    const a = s.getAudioTracks();
-    if (!a.length) { s.getTracks().forEach((t) => t.stop()); throw Object.assign(new Error('Kein Ton geteilt – im Auswahlfenster den Video-Tab wählen und „Tab-Audio teilen“ einschalten'), { name: 'NoAudio' }); }
-    return { stream: s, rec: new MediaStream(a) };   // Bild bleibt offen (sonst endet die Freigabe), aufgenommen wird nur der Ton
-  }
-  async function start(kind = 'mic', onEnd, label = 'Aufnahme') {
+  async function start() {
+    if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('Dieser Browser gibt das Mikrofon hier nicht frei'), { name: 'NoMediaDevices' });
     player.reset(audio.currentTime); try { await player.ac?.suspend(); } catch (e) {}
-    let stream, recStream;
-    if (kind === 'tab') ({ stream, rec: recStream } = await tabStream());
-    else {
-      if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('Dieser Browser gibt das Mikrofon hier nicht frei'), { name: 'NoMediaDevices' });
-      // iOS: Die App steht sonst auf "playback" (hörbar trotz Stummschalter) – damit ist kein Mikrofon erlaubt
-      if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
-      try { stream = await navigator.mediaDevices.getUserMedia({ audio: raw }); }
-      catch (e) { if (e.name === 'NotAllowedError') { session(); throw e; }
-        try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e2) { session(); throw e2; } }
-      recStream = stream;
-    }
-    stream.getTracks().forEach((t) => t.addEventListener('ended', () => { if (r && r.stream === stream) onEnd?.(); }));   // Freigabe im Browser beendet
-    const t0 = Date.now(), timer = setInterval(() => status('● ' + label + ' ' + fmt((Date.now() - t0) / 1000).replace(/\.\d$/, '') + (kind === 'tab' ? ' · Video jetzt abspielen, danach ■ Stopp' : '')), 250);
+    // iOS: Die App steht sonst auf "playback" (hörbar trotz Stummschalter) – damit ist kein Mikrofon erlaubt
+    if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+    catch (e) { if (e.name === 'NotAllowedError') { session(); throw e; }
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e2) { session(); throw e2; } }
+    const t0 = Date.now(), timer = setInterval(() => status('● Aufnahme ' + fmt((Date.now() - t0) / 1000).replace(/\.\d$/, '')), 250);
     if (window.MediaRecorder) {
-      const type = pick(), mr = new MediaRecorder(recStream, type ? { mimeType: type, audioBitsPerSecond: 256000 } : undefined), chunks = [];
+      const type = pick(), mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 256000 } : undefined), chunks = [];
       mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
       const done = new Promise((res) => { mr.onstop = () => res(new Blob(chunks, { type: mr.mimeType || type || 'audio/mp4' })); });
-      mr.start(1000); r = { stream, kind, timer, t0, finish: () => { mr.stop(); return done; } };
+      mr.start(1000); r = { stream, timer, t0, finish: () => { mr.stop(); return done; } };
     } else {
       const ctx = new (window.AudioContext || window.webkitAudioContext)(); await ctx.resume();
-      const src = ctx.createMediaStreamSource(recStream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain(), chunks = [];
+      const src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain(), chunks = [];
       mute.gain.value = 0; proc.onaudioprocess = (e) => chunks.push(e.inputBuffer.getChannelData(0).slice());
       src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
-      r = { stream, kind, timer, t0, finish: async () => { proc.onaudioprocess = null; const sr = ctx.sampleRate; await ctx.close();
+      r = { stream, timer, t0, finish: async () => { proc.onaudioprocess = null; const sr = ctx.sampleRate; await ctx.close();
         const n = chunks.reduce((a, c) => a + c.length, 0), pcm = new Float32Array(n);
         for (let i = 0, o = 0; i < chunks.length; o += chunks[i].length, i++) pcm.set(chunks[i], o);
         return toWav({ numberOfChannels: 1, length: n, sampleRate: sr, getChannelData: () => pcm }); } };
     }
   }
   async function stop() {
-    const { stream, timer, t0, finish, kind } = r; r = null; clearInterval(timer);
+    const { stream, timer, t0, finish } = r; r = null; clearInterval(timer);
     const blob = await finish(); stream.getTracks().forEach((t) => t.stop()); session();
     if (Date.now() - t0 < 1000 || !blob.size) { status('Aufnahme zu kurz'); return null; }
     return blob;
   }
-  return { start, stop, get on() { return !!r; }, get kind() { return r?.kind; } };
+  return { start, stop, get on() { return !!r; } };
 })();
-const z2 = (x) => String(x).padStart(2, '0'), hhmm = () => { const d = new Date(); return z2(d.getHours()) + '-' + z2(d.getMinutes()); };
-let recName = 'Aufnahme';
-async function startRec(kind, name) {
-  const b = $('recBtn'); engine.stop(); audio.pause(); recName = name || 'Aufnahme';
-  await rec.start(kind, () => stopRec(), kind === 'tab' ? recName + '-Ton' : 'Aufnahme');
-  b.innerHTML = '<span>■</span><span class="lbl"> Stopp</span>'; toggleBtn('recBtn', true);
-}
-async function stopRec() {
-  if (!rec.on) return;
-  $('recBtn').innerHTML = '<span>●</span><span class="lbl"> Aufnehmen</span>'; toggleBtn('recBtn', false);
-  try { const blob = await rec.stop(); if (blob) loadBlob(blob, recName + ' ' + hhmm(), true); }
-  catch (e) { console.error(e); status('Aufnahme: ' + e.name + ' – ' + (e.message || 'ohne Text')); }
-}
 $('recBtn').onclick = async () => {
-  if (rec.on) return stopRec();
-  try { await startRec('mic'); }
-  catch (e) { console.error(e); status(e.name === 'NotAllowedError' ? 'Mikrofon nicht erlaubt (Einstellungen › Safari › Mikrofon)' : 'Mikrofon: ' + e.name + ' – ' + (e.message || 'ohne Text')); }
+  const b = $('recBtn');
+  if (!rec.on) {
+    engine.stop(); audio.pause();
+    try { await rec.start(); b.innerHTML = '<span>■</span><span class="lbl"> Stopp</span>'; toggleBtn('recBtn', true); }
+    catch (e) { console.error(e); status(e.name === 'NotAllowedError' ? 'Mikrofon nicht erlaubt (Einstellungen › Safari › Mikrofon)' : 'Mikrofon: ' + e.name + ' – ' + (e.message || 'ohne Text')); }
+    return;
+  }
+  b.innerHTML = '<span>●</span><span class="lbl"> Aufnehmen</span>'; toggleBtn('recBtn', false);
+  try { const blob = await rec.stop(); if (!blob) return;
+    const d = new Date(), z = (x) => String(x).padStart(2, '0');
+    loadBlob(blob, 'Aufnahme ' + z(d.getHours()) + '-' + z(d.getMinutes()), true);
+  } catch (e) { console.error(e); status('Aufnahme: ' + e.name + ' – ' + (e.message || 'ohne Text')); }
 };
-
-/* ---------- Ton aus einem Video-Link (YouTube, Instagram, …) ----------
-   YouTube und Instagram erlauben kein Herunterladen ihrer Videos (Nutzungsbedingungen; YouTube schützt die
-   Dateien zusätzlich technisch). Keyfall lädt deshalb nichts von dort, sondern nimmt den Ton auf, während das
-   Video abgespielt wird: am Computer (Chrome/Edge) direkt aus dem Browser-Tab, auf iPad/iPhone über die
-   Bildschirmaufnahme. Direkte Links auf Audio-/Videodateien werden geladen, wenn der Server das erlaubt. */
-const linkDlg = (() => {
-  const ua = navigator.userAgent, mobile = /iPhone|iPad|Android|Mobile/.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua));
-  const canTab = !!navigator.mediaDevices?.getDisplayMedia && /Chrome\/|Edg\//.test(ua) && !mobile;
-  const ios = /iPhone|iPad/.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua));
-  const MEDIA = /\.(mp3|m4a|wav|aac|flac|ogg|oga|opus|mp4|mov|m4v|webm)(\?|#|$)/i;
-  const site = (u) => /youtu\.?be/.test(u.hostname) ? 'YouTube' : /instagram\.com$/.test(u.hostname) ? 'Instagram' : u.hostname.replace(/^www\./, '');
-  const parse = () => { const v = $('urlIn').value.trim(); if (!v) return null; try { const u = new URL(/^https?:/i.test(v) ? v : 'https://' + v); return /^https?:$/.test(u.protocol) && u.hostname.includes('.') ? u : null; } catch (e) { return null; } };
-  function steps() {
-    const u = parse(), el = $('linkSteps');
-    if (!u) { el.innerHTML = $('urlIn').value.trim() ? '<div>Das ist kein gültiger Link.</div>' : '<div>Füge einen Link ein, z. B. https://youtu.be/… oder https://www.instagram.com/reel/…</div>'; return; }
-    if (MEDIA.test(u.pathname)) { el.innerHTML = '<button class="go" id="lnLoad">Datei laden und erkennen</button>'; $('lnLoad').onclick = () => loadUrl(u); return; }
-    const name = site(u);
-    if (canTab) el.innerHTML = `<ol>
-        <li><button id="lnOpen">${name} öffnen</button></li>
-        <li><button class="go" id="lnTab">Ton aufnehmen</button><br>Im Fenster den ${name}-Tab wählen und <b>„Tab-Audio teilen“</b> einschalten.</li>
-        <li>Im ${name}-Tab das Video <b>abspielen</b>. Am Ende in Keyfall <b>■ Stopp</b> drücken oder „Freigabe beenden“.</li></ol>
-      <div class="note">Die Aufnahme läuft in Echtzeit, Stille am Anfang und Ende schneidet Keyfall weg. ${name} erlaubt kein Herunterladen – Keyfall nimmt nur auf, was abgespielt wird.</div>`;
-    else el.innerHTML = `<ol>
-        <li><button id="lnOpen">${name} öffnen</button></li>
-        <li>${ios ? '<b>Bildschirmaufnahme</b> starten: Kontrollzentrum öffnen und ⏺ antippen (lange drücken: Mikrofon <b>aus</b>).' : 'Eine Bildschirmaufnahme <b>mit Ton</b> starten.'}</li>
-        <li>Video <b>abspielen</b>, danach die Aufnahme stoppen.</li>
-        <li>Zurück in Keyfall: <b>Datei</b> → ${ios ? 'Fotos → ' : ''}Bildschirmaufnahme wählen.</li></ol>
-      <button id="lnMic">Oder: übers Mikrofon aufnehmen, während das Video laut läuft</button>
-      <div class="note">${ios ? 'iPad und iPhone erlauben Web-Apps nicht, den Ton anderer Apps direkt aufzunehmen. ' : 'Dieser Browser kann den Ton anderer Tabs nicht aufnehmen – am Computer geht es direkt mit Chrome oder Edge. '}${name} erlaubt kein Herunterladen – Keyfall nimmt nur auf, was abgespielt wird.</div>`;
-    $('lnOpen').onclick = () => window.open(u.href, '_blank', 'noopener');
-    if ($('lnTab')) $('lnTab').onclick = async () => {
-      try { await startRec('tab', name); close(); }
-      catch (e) { if (e.name !== 'NotAllowedError') $('linkSteps').insertAdjacentHTML('beforeend', '<div style="color:#ff8a8a">' + e.message + '</div>'); }
-    };
-    if ($('lnMic')) $('lnMic').onclick = async () => { close(); try { await startRec('mic', name); } catch (e) { status('Mikrofon: ' + e.name + ' – ' + (e.message || 'ohne Text')); } };
-  }
-  async function loadUrl(u) {
-    const name = decodeURIComponent(u.pathname.split('/').pop() || 'Link'); close(); status(name + ' wird geladen …');
-    try { const r = await fetch(u.href, { mode: 'cors' }); if (!r.ok) throw new Error('HTTP ' + r.status); loadBlob(await r.blob(), name); }
-    catch (e) { status('Laden nicht möglich – die Seite erlaubt kein direktes Laden. Datei herunterladen und über „Datei“ öffnen.'); }
-  }
-  const open = () => { if (rec.on) return; $('linkDlg').hidden = false; steps(); setTimeout(() => $('urlIn').focus(), 50); };
-  const close = () => { $('linkDlg').hidden = true; };
-  $('linkBtn').onclick = $('linkBtn2').onclick = open;
-  $('linkClose').onclick = close;
-  $('linkDlg').onclick = (e) => { if (e.target === $('linkDlg')) close(); };
-  $('urlIn').oninput = steps;
-  return { open, close, canTab };
-})();
 
 /* ---------- Vollbild: als installierte App ohnehin; im Browser beim ersten Tippen (iPad, Mac, Android) ---------- */
 const installed = navigator.standalone || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
 const fsEl = document.documentElement, fsReq = fsEl.requestFullscreen || fsEl.webkitRequestFullscreen;
 if (!installed && fsReq) document.addEventListener('pointerup', (e) => {
   if (document.fullscreenElement || document.webkitFullscreenElement) return;
-  if (e.target.closest('label.file, #linkDlg, .linkBtn')) return;   // Dateiauswahl, Fenster/Tab-Freigabe nicht stören
+  if (e.target.closest('label.file')) return;               // Dateiauswahl nicht stören
   try { const r = fsReq.call(fsEl, { navigationUI: 'hide' }); r?.catch?.(() => {}); } catch (err) { /* nicht unterstützt */ }
 }, true);
 
